@@ -1,0 +1,17 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.gewenbo01-debug/yieldpulse-x402",
+  "description": "Live multi-chain DeFi & stablecoin Net-APY oracle, gas-breakeven & risk scorer + x402.",
+  "version": "1.0.0",
+  "websiteUrl": "https://yieldpulse.psyverse.fun",
+  "repository": {
+    "url": "https://github.com/gewenbo01-debug/yieldpulse-x402",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://yieldpulse.psyverse.fun/mcp"
+    }
+  ]
+}

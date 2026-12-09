@@ -1,0 +1,28 @@
+{
+  "name": "yieldpulse-x402",
+  "version": "1.0.0",
+  "description": "Live Multi-Chain DeFi & Stablecoin Net-APY Oracle, Gas-Adjusted Yield Scanner, Treasury Bot Kit & x402/MCP Server.",
+  "type": "module",
+  "main": "server.js",
+  "bin": {
+    "yieldpulse-x402": "bin/cli.mjs"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/verify.mjs"
+  },
+  "keywords": [
+    "x402",
+    "mcp",
+    "defi",
+    "stablecoin-yield",
+    "usdc",
+    "base",
+    "arbitrum",
+    "aave",
+    "morpho",
+    "defillama",
+    "treasury"
+  ],
+  "license": "MIT"
+}
