@@ -143,11 +143,17 @@ export function extractPaymentHeader(headers, meta = null) {
 
 export function normalizePaymentPayload(paymentPayload, v2Requirements) {
   if (!paymentPayload || typeof paymentPayload !== "object") return paymentPayload;
-  if (paymentPayload.accepted) return paymentPayload;
+  const version = Number(paymentPayload.x402Version || (paymentPayload.network === "base" ? 1 : 2));
+  if (version === 1) return { ...paymentPayload, x402Version: 1 };
+  if (paymentPayload.accepted?.amount) return paymentPayload;
   return {
     ...paymentPayload,
-    x402Version: paymentPayload.x402Version || 2,
-    accepted: v2Requirements,
+    x402Version: 2,
+    accepted: {
+      ...v2Requirements,
+      ...(paymentPayload.accepted || {}),
+      amount: String(paymentPayload.accepted?.amount || v2Requirements.amount),
+    },
   };
 }
 
@@ -159,11 +165,27 @@ export async function verifyAndSettleX402(
   const facilitator = deps.facilitatorUrl || FACILITATOR_URL;
   const v2Req = buildPaymentRequirements({ amountAtomic, resourceUrl, description });
   const normalizedPayload = normalizePaymentPayload(paymentPayload, v2Req);
+  const version = Number(normalizedPayload?.x402Version || (normalizedPayload?.network === "base" ? 1 : 2));
+  const paymentRequirements =
+    version === 1
+      ? {
+          scheme: "exact",
+          network: "base",
+          maxAmountRequired: String(amountAtomic),
+          resource: resourceUrl,
+          description,
+          mimeType: "application/json",
+          payTo: PAY_TO_ADDRESS,
+          maxTimeoutSeconds: 120,
+          asset: BASE_USDC_ADDRESS,
+          extra: { name: "USD Coin", version: "2" },
+        }
+      : v2Req;
 
   const verifyBody = {
-    x402Version: normalizedPayload.x402Version || 2,
+    x402Version: version,
     paymentPayload: normalizedPayload,
-    paymentRequirements: v2Req,
+    paymentRequirements,
   };
 
   const verifyRes = await fetchImpl(`${facilitator}/verify`, {
