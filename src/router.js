@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runYieldAnalysis } from "./analyzer.js";
+import { parseBatchPriceInput, runBatchHistoricalPrices } from "./batchPrices.js";
 import { CANONICAL_URL, PRICING, SERVICE_ID, SERVICE_VERSION, YIELDPULSE_GUIDES } from "./config.js";
 import {
   buildLlmsTxt,
@@ -149,6 +150,135 @@ export async function routeRequest(req, res, deps = {}) {
       return sendJson(res, 200, report, {}, isHead);
     } catch (err) {
       return sendJson(res, 400, { error: "yield_scan_failed", message: err?.message || "Invalid query" }, {}, isHead);
+    }
+  }
+
+  if (pathname === "/api/sample/batch-prices" && (method === "GET" || rawMethod === "POST")) {
+    let body = {};
+    if (rawMethod === "POST") {
+      try {
+        body = await readJsonBody(req);
+      } catch {
+        return sendJson(res, 400, { error: "invalid_json_body" });
+      }
+    }
+    try {
+      const report = await runBatchHistoricalPrices(
+        {
+          coins: body.coins ?? query.coins ?? "BTC,ETH,BASE:USDC",
+          timestamps: body.timestamps ?? query.timestamps,
+          searchWidth: body.searchWidth ?? query.searchWidth ?? "6h",
+          sample: true,
+        },
+        deps
+      );
+      return sendJson(res, 200, report, {}, isHead);
+    } catch (err) {
+      return sendJson(res, 400, { error: "invalid_batch_price_input", message: err?.message || "Invalid input" }, {}, isHead);
+    }
+  }
+
+  if (pathname === "/api/batch-prices" && (method === "GET" || rawMethod === "POST")) {
+    const resourceUrl = `${baseUrl}/api/batch-prices`;
+    const description =
+      "Batch historical token prices by DefiLlama across up to 10 coins and 24 timestamps with return %, drawdown, and volatility ($0.005 Base USDC)";
+    const batchBazaarMeta = {
+      queryParams: {
+        coins: "coingecko:bitcoin,coingecko:ethereum,base:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+        searchWidth: "6h",
+      },
+      querySchema: {
+        type: "object",
+        properties: {
+          coins: {
+            type: "string",
+            description: "Comma-separated DefiLlama coin IDs or ticker aliases (BTC, ETH, SOL, BASE:USDC, coingecko:bitcoin)",
+          },
+          timestamps: {
+            type: "string",
+            description: "Optional comma-separated Unix timestamps or ISO dates (defaults to 7d/3d/1d/now)",
+          },
+          searchWidth: {
+            type: "string",
+            description: "Price lookup tolerance window (1h, 4h, 6h, 12h, 24h)",
+          },
+        },
+      },
+      outputExample: {
+        mode: "batch_historical_prices",
+        coinCount: 3,
+        totalDataPoints: 12,
+        basketSummary: { equalWeightReturnPct: 1.42 },
+      },
+    };
+    const paymentPayload = extractPaymentHeader(req.headers);
+
+    if (!paymentPayload) {
+      const body402 = buildPaymentRequiredBody({
+        amountAtomic: PRICING.batchPricesAtomic,
+        resourceUrl,
+        description,
+        bazaarMeta: batchBazaarMeta,
+      });
+      return sendJson(res, 402, body402, { "PAYMENT-REQUIRED": encodeBase64Json(body402) }, isHead);
+    }
+
+    let body = {};
+    if (rawMethod === "POST") {
+      try {
+        body = await readJsonBody(req);
+      } catch {
+        return sendJson(res, 400, { error: "invalid_json_body" });
+      }
+    }
+
+    const batchInput = {
+      coins: body.coins ?? query.coins ?? "BTC,ETH,BASE:USDC",
+      timestamps: body.timestamps ?? query.timestamps,
+      searchWidth: body.searchWidth ?? query.searchWidth ?? "6h",
+    };
+
+    try {
+      parseBatchPriceInput(batchInput);
+    } catch (err) {
+      return sendJson(res, 400, { error: "invalid_batch_price_input", message: err?.message || "Invalid input" });
+    }
+
+    const settlement = await verifyAndSettleX402(
+      {
+        paymentPayload,
+        amountAtomic: PRICING.batchPricesAtomic,
+        resourceUrl,
+        description,
+      },
+      deps
+    );
+    if (!settlement.ok) {
+      const body402 = buildPaymentRequiredBody({
+        amountAtomic: PRICING.batchPricesAtomic,
+        resourceUrl,
+        description,
+        bazaarMeta: batchBazaarMeta,
+      });
+      return sendJson(
+        res,
+        402,
+        { ...body402, error: "Payment Verification Failed", detail: settlement },
+        { "PAYMENT-REQUIRED": encodeBase64Json(body402) }
+      );
+    }
+
+    try {
+      const report = await runBatchHistoricalPrices(batchInput, deps);
+      const settleHdr = encodeBase64Json(settlement);
+      return sendJson(
+        res,
+        200,
+        { ...report, payment: settlement },
+        { "PAYMENT-RESPONSE": settleHdr, "X-PAYMENT-RESPONSE": settleHdr }
+      );
+    } catch (err) {
+      return sendJson(res, 502, { error: "batch_price_upstream_error", message: err?.message || "Upstream fetch failed" });
     }
   }
 

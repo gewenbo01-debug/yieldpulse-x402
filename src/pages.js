@@ -125,7 +125,8 @@ export function renderHomePage(baseUrl) {
     description:
       "Chasing 30% DeFi farm APYs loses $1,200+ to gas and emission decay—YieldPulse ranks 14,900+ live pools by gas-adjusted Net APY and risk grade.",
     offers: [
-      { "@type": "Offer", price: "0", priceCurrency: "USD", description: "Free live multi-chain Net-APY yield scan" },
+      { "@type": "Offer", price: "0", priceCurrency: "USD", description: "Free live multi-chain Net-APY yield scan & batch price sample" },
+      { "@type": "Offer", price: "0.005", priceCurrency: "USD", description: "x402 batch historical token prices & volatility oracle by DefiLlama" },
       { "@type": "Offer", price: "0.01", priceCurrency: "USD", description: "x402 cross-chain treasury allocation oracle" },
       { "@type": "Offer", price: String(PRICING.kitUsd), priceCurrency: "USD", description: "Autonomous Treasury & Yield Bot Kit ZIP" },
     ],
@@ -210,8 +211,10 @@ export function renderHomePage(baseUrl) {
       <p>Connect trading &amp; treasury agents directly to live yield telemetry via x402 or MCP:</p>
       <pre class="mono">npx -y github:gewenbo01-debug/yieldpulse-x402 --scan Base USDC 5000 30
 GET  ${esc(baseUrl)}/api/yields?chain=Base&amp;asset=USDC&amp;capital=5000&amp;days=30
+GET  ${esc(baseUrl)}/api/sample/batch-prices?coins=BTC,ETH,BASE:USDC
+GET  ${esc(baseUrl)}/api/batch-prices?coins=BTC,ETH,BASE:USDC  ($0.005 Base USDC)
 GET  ${esc(baseUrl)}/api/yield-oracle?chain=Base&amp;asset=USDC  ($0.01 Base USDC)
-POST ${esc(baseUrl)}/mcp  (Streamable HTTP MCP)</pre>
+POST ${esc(baseUrl)}/mcp  (Streamable HTTP MCP · 5 annotated tools)</pre>
     </div>
   </section>
 

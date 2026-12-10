@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runYieldAnalysis, scorePool } from "../src/analyzer.js";
+import { analyzePriceSeries, parseBatchPriceInput, runBatchHistoricalPrices } from "../src/batchPrices.js";
 import { FALLBACK_POOLS, PAY_TO_ADDRESS } from "../src/config.js";
 import { routeRequest } from "../src/router.js";
 import { buildZipBuffer, verifyKitToken } from "../src/txVerifier.js";
@@ -48,8 +49,91 @@ async function testAnalyzerAndTraps() {
   console.log("PASS testAnalyzerAndTraps");
 }
 
+async function testBatchHistoricalPrices() {
+  const parsed = parseBatchPriceInput({
+    coins: "BTC,ETH,BASE:USDC",
+    timestamps: "1764547200,1764806400,1765152000",
+    searchWidth: "6h",
+  });
+  assert.deepEqual(Object.keys(parsed.coinsMap), [
+    "coingecko:bitcoin",
+    "coingecko:ethereum",
+    "base:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+  ]);
+  assert.throws(() => parseBatchPriceInput({ coins: "invalid coin!" }), /Invalid coin ID/);
+
+  const stats = analyzePriceSeries([
+    { timestamp: 1764547200, price: 100, confidence: 0.99 },
+    { timestamp: 1764806400, price: 80, confidence: 0.99 },
+    { timestamp: 1765152000, price: 120, confidence: 0.99 },
+  ]);
+  assert.equal(stats.returnPct, 20);
+  assert.equal(stats.maxDrawdownPct, 20);
+  assert.ok(stats.periodVolatilityPct > 0);
+
+  const report = await runBatchHistoricalPrices(
+    { coins: "BTC,ETH", timestamps: "1764547200,1765152000" },
+    {
+      batchResponse: {
+        coins: {
+          "coingecko:bitcoin": {
+            symbol: "BTC",
+            prices: [
+              { timestamp: 1764547200, price: 90000, confidence: 0.99 },
+              { timestamp: 1765152000, price: 99000, confidence: 0.99 },
+            ],
+          },
+          "coingecko:ethereum": {
+            symbol: "ETH",
+            prices: [
+              { timestamp: 1764547200, price: 3000, confidence: 0.99 },
+              { timestamp: 1765152000, price: 3150, confidence: 0.99 },
+            ],
+          },
+        },
+      },
+    }
+  );
+  assert.equal(report.mode, "batch_historical_prices");
+  assert.equal(report.coinCount, 2);
+  assert.equal(report.basketSummary.equalWeightReturnPct, 7.5);
+  assert.equal(report.basketSummary.bestPerformer.symbol, "BTC");
+  console.log("PASS testBatchHistoricalPrices");
+}
+
 async function testHttpRouterAndX402AndZip() {
   const mockFetch = async (url, opts) => {
+    if (String(url).includes("coins.llama.fi/batchHistorical")) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          coins: {
+            "coingecko:bitcoin": {
+              symbol: "BTC",
+              prices: [
+                { timestamp: 1764547200, price: 90000, confidence: 0.99 },
+                { timestamp: 1765152000, price: 94500, confidence: 0.99 },
+              ],
+            },
+            "coingecko:ethereum": {
+              symbol: "ETH",
+              prices: [
+                { timestamp: 1764547200, price: 3000, confidence: 0.99 },
+                { timestamp: 1765152000, price: 3090, confidence: 0.99 },
+              ],
+            },
+            "base:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913": {
+              symbol: "USDC",
+              prices: [
+                { timestamp: 1764547200, price: 1.0, confidence: 0.99 },
+                { timestamp: 1765152000, price: 1.0, confidence: 0.99 },
+              ],
+            },
+          },
+        }),
+      };
+    }
     if (String(url).includes("llama.fi")) {
       return { ok: true, status: 200, json: async () => ({ data: FALLBACK_POOLS }) };
     }
@@ -96,13 +180,39 @@ async function testHttpRouterAndX402AndZip() {
       assert.equal(h.status, 200, `HEAD ${p} failed`);
     }
 
-    // 2. Free API
+    // 2. Free API & sample batch prices
     const yRes = await fetch(`${base}/api/yields?chain=Base&asset=USDC&capital=5000&days=30`);
     assert.equal(yRes.status, 200);
     const yJson = await yRes.json();
     assert.ok(yJson.topPools.length > 0);
 
-    // 3. 402-first + paid settlement
+    const sampleBatch = await fetch(`${base}/api/sample/batch-prices?coins=BTC,ETH,BASE:USDC&timestamps=1764547200,1765152000`);
+    assert.equal(sampleBatch.status, 200);
+    const sampleBatchJson = await sampleBatch.json();
+    assert.equal(sampleBatchJson.mode, "batch_prices_sample");
+    assert.equal(sampleBatchJson.coinCount, 3);
+
+    // 3. 402-first + paid settlement (/api/yield-oracle & /api/batch-prices)
+    const unpaidBatch = await fetch(`${base}/api/batch-prices`);
+    assert.equal(unpaidBatch.status, 402);
+    assert.ok(unpaidBatch.headers.get("payment-required"));
+
+    const paidSig = Buffer.from(JSON.stringify({ x402Version: 2, payload: { sig: "test" } })).toString("base64");
+    const badBatchPaid = await fetch(`${base}/api/batch-prices?coins=bad_id`, {
+      headers: { "PAYMENT-SIGNATURE": paidSig },
+    });
+    assert.equal(badBatchPaid.status, 400);
+
+    const paidBatch = await fetch(`${base}/api/batch-prices`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "PAYMENT-SIGNATURE": paidSig },
+      body: JSON.stringify({ coins: "BTC,ETH,BASE:USDC", timestamps: "1764547200,1765152000" }),
+    });
+    assert.equal(paidBatch.status, 200);
+    const paidBatchJson = await paidBatch.json();
+    assert.equal(paidBatchJson.mode, "batch_historical_prices");
+    assert.equal(paidBatchJson.payment.ok, true);
+
     const unpaid = await fetch(`${base}/api/yield-oracle?chain=Base&asset=USDC`);
     assert.equal(unpaid.status, 402);
     assert.ok(unpaid.headers.get("payment-required"));
@@ -110,7 +220,6 @@ async function testHttpRouterAndX402AndZip() {
     const body402 = await unpaid.json();
     assert.ok(body402.extensions?.bazaar?.schema);
 
-    const paidSig = Buffer.from(JSON.stringify({ x402Version: 2, payload: { sig: "test" } })).toString("base64");
     const paid = await fetch(`${base}/api/yield-oracle?chain=Base&asset=USDC&capital=10000&days=30`, {
       headers: { "PAYMENT-SIGNATURE": paidSig },
     });
@@ -144,7 +253,7 @@ async function testHttpRouterAndX402AndZip() {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
     });
     const mcpJson = await mcpList.json();
-    assert.equal(mcpJson.result.tools.length, 3);
+    assert.equal(mcpJson.result.tools.length, 5);
     for (const t of mcpJson.result.tools) {
       assert.equal(t.annotations?.readOnlyHint, true);
       assert.equal(t.inputSchema?.additionalProperties, false);
@@ -172,11 +281,12 @@ async function testCliStdio() {
   child.kill();
   const parsed = JSON.parse(out);
   assert.equal(parsed.id, 42);
-  assert.equal(parsed.result.tools.length, 3);
+  assert.equal(parsed.result.tools.length, 5);
   console.log("PASS testCliStdio");
 }
 
 await testAnalyzerAndTraps();
+await testBatchHistoricalPrices();
 await testHttpRouterAndX402AndZip();
 await testCliStdio();
 console.log("ALL YIELDPULSE TESTS PASSED");

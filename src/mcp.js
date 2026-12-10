@@ -3,6 +3,7 @@
  */
 
 import { runYieldAnalysis } from "./analyzer.js";
+import { parseBatchPriceInput, runBatchHistoricalPrices } from "./batchPrices.js";
 import { PRICING, SERVICE_ID, SERVICE_NAME, SERVICE_VERSION } from "./config.js";
 import { getKitManifest } from "./txVerifier.js";
 import { buildPaymentRequiredBody, encodeBase64Json, extractPaymentHeader, verifyAndSettleX402 } from "./x402.js";
@@ -72,6 +73,48 @@ const TOOL_LIST = [
       },
     },
   },
+  {
+    name: "sample_batch_prices_free",
+    description:
+      "Free sample of DefiLlama batch historical token prices across up to 3 coins and 4 timestamps with return %, max drawdown, and period volatility.",
+    annotations: {
+      title: "Free Sample Batch Historical Token Prices",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        coins: { type: "string", description: "Comma-separated coin IDs or aliases (e.g. BTC,ETH,BASE:USDC)" },
+        timestamps: { type: "string", description: "Optional comma-separated Unix timestamps or ISO dates" },
+        searchWidth: { type: "string", description: "Lookup window (1h, 4h, 6h, 12h, 24h)" },
+      },
+    },
+  },
+  {
+    name: "batch_historical_prices_paid",
+    description:
+      "Batch historical token prices by DefiLlama ($0.005 Base USDC via x402): query up to 10 coins x 24 timestamps with computed return %, max drawdown %, range spread, and equal-weight basket summary.",
+    annotations: {
+      title: "Batch Historical Token Prices Oracle (x402)",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        coins: { type: "string", description: "Comma-separated DefiLlama coin IDs or aliases (BTC, ETH, SOL, BASE:USDC, coingecko:bitcoin)" },
+        timestamps: { type: "string", description: "Comma-separated Unix timestamps or ISO dates (max 24)" },
+        searchWidth: { type: "string", description: "Lookup window (1h, 4h, 6h, 12h, 24h)" },
+      },
+    },
+  },
 ];
 
 function jsonRpcResult(id, result) {
@@ -134,6 +177,71 @@ export async function handleMcpRequest({ body, headers = {}, baseUrl }, deps = {
             content: [{ type: "text", text: JSON.stringify(manifest, null, 2) }],
             structuredContent: manifest,
           }),
+        };
+      }
+
+      if (toolName === "sample_batch_prices_free") {
+        const result = await runBatchHistoricalPrices({ ...args, sample: true }, deps);
+        return {
+          status: 200,
+          body: jsonRpcResult(id, {
+            content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+            structuredContent: result,
+          }),
+        };
+      }
+
+      if (toolName === "batch_historical_prices_paid") {
+        const paymentPayload = extractPaymentHeader(headers, params?._meta);
+        const resourceUrl = `${baseUrl}/api/batch-prices`;
+        const description =
+          "Batch historical token prices by DefiLlama across up to 10 coins and 24 timestamps ($0.005 Base USDC)";
+        if (!paymentPayload) {
+          const reqBody = buildPaymentRequiredBody({
+            amountAtomic: PRICING.batchPricesAtomic,
+            resourceUrl,
+            description,
+          });
+          return {
+            status: 200,
+            body: jsonRpcError(id, 402, "Payment Required ($0.005 Base USDC via x402)", reqBody),
+            extraHeaders: { "PAYMENT-REQUIRED": encodeBase64Json(reqBody) },
+          };
+        }
+
+        parseBatchPriceInput(args);
+
+        const settlement = await verifyAndSettleX402(
+          {
+            paymentPayload,
+            amountAtomic: PRICING.batchPricesAtomic,
+            resourceUrl,
+            description,
+          },
+          deps
+        );
+        if (!settlement.ok) {
+          const reqBody = buildPaymentRequiredBody({
+            amountAtomic: PRICING.batchPricesAtomic,
+            resourceUrl,
+            description,
+          });
+          return {
+            status: 200,
+            body: jsonRpcError(id, 402, "Payment Verification Failed", { ...reqBody, detail: settlement }),
+            extraHeaders: { "PAYMENT-REQUIRED": encodeBase64Json(reqBody) },
+          };
+        }
+
+        const result = await runBatchHistoricalPrices(args, deps);
+        const settleHdr = encodeBase64Json(settlement);
+        return {
+          status: 200,
+          body: jsonRpcResult(id, {
+            content: [{ type: "text", text: JSON.stringify({ ...result, payment: settlement }, null, 2) }],
+            structuredContent: { ...result, payment: settlement },
+          }),
+          extraHeaders: { "PAYMENT-RESPONSE": settleHdr, "X-PAYMENT-RESPONSE": settleHdr },
         };
       }
 

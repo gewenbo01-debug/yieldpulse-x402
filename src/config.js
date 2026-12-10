@@ -17,12 +17,14 @@ export const FACILITATOR_URL = process.env.X402_FACILITATOR_URL || "https://faci
 export const PAYMENT_PORTAL = "https://psyverse.fun/payment";
 export const PAYPAL_URL = "https://paypal.me/gewenbo888/29";
 export const DEFILLAMA_POOLS_URL = "https://yields.llama.fi/pools";
+export const DEFILLAMA_BATCH_HISTORICAL_URL = "https://coins.llama.fi/batchHistorical";
 
 export const LICENSE_SIGNING_SECRET =
   process.env.YIELDPULSE_LICENSE_SECRET || "yieldpulse-x402-treasury-kit-secret-2026";
 
 export const PRICING = {
   yieldOracleAtomic: "10000", // $0.01 USDC on Base
+  batchPricesAtomic: "5000", // $0.005 USDC on Base
   kitUsd: 29,
   kitAtomic: 29_000_000,
 };
