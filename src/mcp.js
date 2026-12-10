@@ -4,6 +4,7 @@
 
 import { runYieldAnalysis } from "./analyzer.js";
 import { parseBatchPriceInput, runBatchHistoricalPrices } from "./batchPrices.js";
+import { parseBlockByTimestampInput, runBlockByTimestamp } from "./blockOracle.js";
 import { PRICING, SERVICE_ID, SERVICE_NAME, SERVICE_VERSION } from "./config.js";
 import { getKitManifest } from "./txVerifier.js";
 import { buildPaymentRequiredBody, encodeBase64Json, extractPaymentHeader, verifyAndSettleX402 } from "./x402.js";
@@ -112,6 +113,47 @@ const TOOL_LIST = [
         coins: { type: "string", description: "Comma-separated DefiLlama coin IDs or aliases (BTC, ETH, SOL, BASE:USDC, coingecko:bitcoin)" },
         timestamps: { type: "string", description: "Comma-separated Unix timestamps or ISO dates (max 24)" },
         searchWidth: { type: "string", description: "Lookup window (1h, 4h, 6h, 12h, 24h)" },
+      },
+    },
+  },
+  {
+    name: "sample_block_by_timestamp_free",
+    description:
+      "Free sample lookup of the closest block number to a Unix timestamp or ISO date on Base, Ethereum, Arbitrum, Optimism, Polygon, BSC, or Avalanche via DefiLlama.",
+    annotations: {
+      title: "Free Sample Block by Timestamp",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        chain: { type: "string", description: "Chain slug (base, ethereum, arbitrum, optimism, polygon, bsc, avax)" },
+        timestamp: { type: "string", description: "Unix seconds or ISO date string" },
+      },
+    },
+  },
+  {
+    name: "block_by_timestamp_paid",
+    description:
+      "Closest block number by Unix timestamp or ISO date via DefiLlama ($0.005 Base USDC via x402): resolves up to 6 timestamps per call across Base, Ethereum, Arbitrum, Optimism, Polygon, BSC, and Avalanche.",
+    annotations: {
+      title: "Block by Timestamp Oracle (x402)",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        chain: { type: "string", description: "Chain slug (base, ethereum, arbitrum, optimism, polygon, bsc, avax)" },
+        timestamp: { type: "string", description: "Single Unix timestamp or ISO date" },
+        timestamps: { type: "string", description: "Optional comma-separated list of up to 6 Unix timestamps or ISO dates" },
       },
     },
   },
@@ -234,6 +276,71 @@ export async function handleMcpRequest({ body, headers = {}, baseUrl }, deps = {
         }
 
         const result = await runBatchHistoricalPrices(args, deps);
+        const settleHdr = encodeBase64Json(settlement);
+        return {
+          status: 200,
+          body: jsonRpcResult(id, {
+            content: [{ type: "text", text: JSON.stringify({ ...result, payment: settlement }, null, 2) }],
+            structuredContent: { ...result, payment: settlement },
+          }),
+          extraHeaders: { "PAYMENT-RESPONSE": settleHdr, "X-PAYMENT-RESPONSE": settleHdr },
+        };
+      }
+
+      if (toolName === "sample_block_by_timestamp_free") {
+        const result = await runBlockByTimestamp({ ...args, sample: true }, deps);
+        return {
+          status: 200,
+          body: jsonRpcResult(id, {
+            content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+            structuredContent: result,
+          }),
+        };
+      }
+
+      if (toolName === "block_by_timestamp_paid") {
+        const paymentPayload = extractPaymentHeader(headers, params?._meta);
+        const resourceUrl = `${baseUrl}/api/block-by-timestamp`;
+        const description =
+          "Closest block number by Unix timestamp or ISO date via DefiLlama across Base, Ethereum, Arbitrum, Optimism, Polygon, BSC, and Avalanche ($0.005 Base USDC)";
+        if (!paymentPayload) {
+          const reqBody = buildPaymentRequiredBody({
+            amountAtomic: PRICING.blockByTimestampAtomic,
+            resourceUrl,
+            description,
+          });
+          return {
+            status: 200,
+            body: jsonRpcError(id, 402, "Payment Required ($0.005 Base USDC via x402)", reqBody),
+            extraHeaders: { "PAYMENT-REQUIRED": encodeBase64Json(reqBody) },
+          };
+        }
+
+        parseBlockByTimestampInput(args);
+
+        const settlement = await verifyAndSettleX402(
+          {
+            paymentPayload,
+            amountAtomic: PRICING.blockByTimestampAtomic,
+            resourceUrl,
+            description,
+          },
+          deps
+        );
+        if (!settlement.ok) {
+          const reqBody = buildPaymentRequiredBody({
+            amountAtomic: PRICING.blockByTimestampAtomic,
+            resourceUrl,
+            description,
+          });
+          return {
+            status: 200,
+            body: jsonRpcError(id, 402, "Payment Verification Failed", { ...reqBody, detail: settlement }),
+            extraHeaders: { "PAYMENT-REQUIRED": encodeBase64Json(reqBody) },
+          };
+        }
+
+        const result = await runBlockByTimestamp(args, deps);
         const settleHdr = encodeBase64Json(settlement);
         return {
           status: 200,

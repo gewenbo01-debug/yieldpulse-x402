@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runYieldAnalysis } from "./analyzer.js";
 import { parseBatchPriceInput, runBatchHistoricalPrices } from "./batchPrices.js";
+import { parseBlockByTimestampInput, runBlockByTimestamp } from "./blockOracle.js";
 import { CANONICAL_URL, PRICING, SERVICE_ID, SERVICE_VERSION, YIELDPULSE_GUIDES } from "./config.js";
 import {
   buildLlmsTxt,
@@ -279,6 +280,136 @@ export async function routeRequest(req, res, deps = {}) {
       );
     } catch (err) {
       return sendJson(res, 502, { error: "batch_price_upstream_error", message: err?.message || "Upstream fetch failed" });
+    }
+  }
+
+  if (pathname === "/api/sample/block-by-timestamp" && (method === "GET" || rawMethod === "POST")) {
+    let body = {};
+    if (rawMethod === "POST") {
+      try {
+        body = await readJsonBody(req);
+      } catch {
+        return sendJson(res, 400, { error: "invalid_json_body" });
+      }
+    }
+    try {
+      const report = await runBlockByTimestamp(
+        {
+          chain: body.chain ?? query.chain ?? "base",
+          timestamp: body.timestamp ?? query.timestamp ?? body.timestamps ?? query.timestamps,
+          sample: true,
+        },
+        deps
+      );
+      return sendJson(res, 200, report, {}, isHead);
+    } catch (err) {
+      return sendJson(res, 400, { error: "invalid_block_timestamp_input", message: err?.message || "Invalid input" }, {}, isHead);
+    }
+  }
+
+  if (pathname === "/api/block-by-timestamp" && (method === "GET" || rawMethod === "POST")) {
+    const resourceUrl = `${baseUrl}/api/block-by-timestamp`;
+    const description =
+      "Closest block number to a Unix timestamp or ISO date (up to 6 timestamps per call) across Base, Ethereum, Arbitrum, Optimism, Polygon, BSC, and Avalanche via DefiLlama ($0.005 Base USDC)";
+    const blockBazaarMeta = {
+      queryParams: {
+        chain: "base",
+        timestamp: "1733800000",
+      },
+      querySchema: {
+        type: "object",
+        properties: {
+          chain: {
+            type: "string",
+            description: "Target chain (base, ethereum, arbitrum, optimism, polygon, bsc, avax)",
+          },
+          timestamp: {
+            type: "string",
+            description: "Unix seconds or ISO date string",
+          },
+          timestamps: {
+            type: "string",
+            description: "Optional comma-separated Unix timestamps or ISO dates (max 6)",
+          },
+        },
+      },
+      outputExample: {
+        mode: "block_by_timestamp",
+        chain: "base",
+        requestedTimestamp: 1733800000,
+        blockHeight: 23505325,
+        blockTimestamp: 1733799997,
+        driftSeconds: -3,
+      },
+    };
+    const paymentPayload = extractPaymentHeader(req.headers);
+
+    if (!paymentPayload) {
+      const body402 = buildPaymentRequiredBody({
+        amountAtomic: PRICING.blockByTimestampAtomic,
+        resourceUrl,
+        description,
+        bazaarMeta: blockBazaarMeta,
+      });
+      return sendJson(res, 402, body402, { "PAYMENT-REQUIRED": encodeBase64Json(body402) }, isHead);
+    }
+
+    let body = {};
+    if (rawMethod === "POST") {
+      try {
+        body = await readJsonBody(req);
+      } catch {
+        return sendJson(res, 400, { error: "invalid_json_body" });
+      }
+    }
+
+    const blockInput = {
+      chain: body.chain ?? query.chain ?? "base",
+      timestamp: body.timestamp ?? query.timestamp,
+      timestamps: body.timestamps ?? query.timestamps,
+    };
+
+    try {
+      parseBlockByTimestampInput(blockInput);
+    } catch (err) {
+      return sendJson(res, 400, { error: "invalid_block_timestamp_input", message: err?.message || "Invalid input" });
+    }
+
+    const settlement = await verifyAndSettleX402(
+      {
+        paymentPayload,
+        amountAtomic: PRICING.blockByTimestampAtomic,
+        resourceUrl,
+        description,
+      },
+      deps
+    );
+    if (!settlement.ok) {
+      const body402 = buildPaymentRequiredBody({
+        amountAtomic: PRICING.blockByTimestampAtomic,
+        resourceUrl,
+        description,
+        bazaarMeta: blockBazaarMeta,
+      });
+      return sendJson(
+        res,
+        402,
+        { ...body402, error: "Payment Verification Failed", detail: settlement },
+        { "PAYMENT-REQUIRED": encodeBase64Json(body402) }
+      );
+    }
+
+    try {
+      const report = await runBlockByTimestamp(blockInput, deps);
+      const settleHdr = encodeBase64Json(settlement);
+      return sendJson(
+        res,
+        200,
+        { ...report, payment: settlement },
+        { "PAYMENT-RESPONSE": settleHdr, "X-PAYMENT-RESPONSE": settleHdr }
+      );
+    } catch (err) {
+      return sendJson(res, 502, { error: "block_lookup_upstream_error", message: err?.message || "Upstream fetch failed" });
     }
   }
 

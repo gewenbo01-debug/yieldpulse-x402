@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runYieldAnalysis, scorePool } from "../src/analyzer.js";
 import { analyzePriceSeries, parseBatchPriceInput, runBatchHistoricalPrices } from "../src/batchPrices.js";
+import { normalizeBlockChain, parseBlockByTimestampInput, runBlockByTimestamp } from "../src/blockOracle.js";
 import { FALLBACK_POOLS, PAY_TO_ADDRESS } from "../src/config.js";
 import { routeRequest } from "../src/router.js";
 import { buildZipBuffer, verifyKitToken } from "../src/txVerifier.js";
@@ -101,8 +102,42 @@ async function testBatchHistoricalPrices() {
   console.log("PASS testBatchHistoricalPrices");
 }
 
+async function testBlockByTimestamp() {
+  assert.equal(normalizeBlockChain("eth"), "ethereum");
+  assert.equal(normalizeBlockChain("8453"), "base");
+  assert.throws(() => normalizeBlockChain("unknown-chain"), /Unsupported chain/);
+
+  const parsed = parseBlockByTimestampInput({
+    chain: "base",
+    timestamps: "1733800000,2026-12-10T00:00:00Z",
+  });
+  assert.equal(parsed.chain, "base");
+  assert.equal(parsed.timestamps.length, 2);
+
+  const report = await runBlockByTimestamp(
+    { chain: "base", timestamps: "1733800000" },
+    {
+      blockResponses: {
+        "base:1733800000": { height: 23505325, timestamp: 1733799997 },
+      },
+    }
+  );
+  assert.equal(report.mode, "block_by_timestamp");
+  assert.equal(report.blockHeight, 23505325);
+  assert.equal(report.driftSeconds, -3);
+  assert.equal(report.explorerUrl, "https://basescan.org/block/23505325");
+  console.log("PASS testBlockByTimestamp");
+}
+
 async function testHttpRouterAndX402AndZip() {
   const mockFetch = async (url, opts) => {
+    if (String(url).includes("coins.llama.fi/block/")) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ height: 23505325, timestamp: 1733799997 }),
+      };
+    }
     if (String(url).includes("coins.llama.fi/batchHistorical")) {
       return {
         ok: true,
@@ -213,6 +248,30 @@ async function testHttpRouterAndX402AndZip() {
     assert.equal(paidBatchJson.mode, "batch_historical_prices");
     assert.equal(paidBatchJson.payment.ok, true);
 
+    const sampleBlock = await fetch(`${base}/api/sample/block-by-timestamp?chain=base&timestamp=1733800000`);
+    assert.equal(sampleBlock.status, 200);
+    const sampleBlockJson = await sampleBlock.json();
+    assert.equal(sampleBlockJson.mode, "block_by_timestamp_sample");
+    assert.equal(sampleBlockJson.blockHeight, 23505325);
+
+    const unpaidBlock = await fetch(`${base}/api/block-by-timestamp`);
+    assert.equal(unpaidBlock.status, 402);
+    assert.ok(unpaidBlock.headers.get("payment-required"));
+
+    const badBlockPaid = await fetch(`${base}/api/block-by-timestamp?chain=badchain`, {
+      headers: { "PAYMENT-SIGNATURE": paidSig },
+    });
+    assert.equal(badBlockPaid.status, 400);
+
+    const paidBlock = await fetch(`${base}/api/block-by-timestamp?chain=base&timestamp=1733800000`, {
+      headers: { "PAYMENT-SIGNATURE": paidSig },
+    });
+    assert.equal(paidBlock.status, 200);
+    const paidBlockJson = await paidBlock.json();
+    assert.equal(paidBlockJson.mode, "block_by_timestamp");
+    assert.equal(paidBlockJson.blockHeight, 23505325);
+    assert.equal(paidBlockJson.payment.ok, true);
+
     const unpaid = await fetch(`${base}/api/yield-oracle?chain=Base&asset=USDC`);
     assert.equal(unpaid.status, 402);
     assert.ok(unpaid.headers.get("payment-required"));
@@ -253,7 +312,7 @@ async function testHttpRouterAndX402AndZip() {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
     });
     const mcpJson = await mcpList.json();
-    assert.equal(mcpJson.result.tools.length, 5);
+    assert.equal(mcpJson.result.tools.length, 7);
     for (const t of mcpJson.result.tools) {
       assert.equal(t.annotations?.readOnlyHint, true);
       assert.equal(t.inputSchema?.additionalProperties, false);
@@ -281,12 +340,13 @@ async function testCliStdio() {
   child.kill();
   const parsed = JSON.parse(out);
   assert.equal(parsed.id, 42);
-  assert.equal(parsed.result.tools.length, 5);
+  assert.equal(parsed.result.tools.length, 7);
   console.log("PASS testCliStdio");
 }
 
 await testAnalyzerAndTraps();
 await testBatchHistoricalPrices();
+await testBlockByTimestamp();
 await testHttpRouterAndX402AndZip();
 await testCliStdio();
 console.log("ALL YIELDPULSE TESTS PASSED");

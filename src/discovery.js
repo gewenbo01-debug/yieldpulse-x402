@@ -11,7 +11,11 @@ export function buildX402Discovery(baseUrl) {
     name: SERVICE_NAME,
     network: "eip155:8453",
     payTo: PAY_TO_ADDRESS,
-    resources: [`${baseUrl}/api/yield-oracle`, `${baseUrl}/api/batch-prices`],
+    resources: [
+      `${baseUrl}/api/yield-oracle`,
+      `${baseUrl}/api/batch-prices`,
+      `${baseUrl}/api/block-by-timestamp`,
+    ],
     endpoints: [
       {
         path: "/api/yield-oracle",
@@ -29,8 +33,23 @@ export function buildX402Discovery(baseUrl) {
         description:
           "Batch historical token prices by DefiLlama for up to 10 coins x 24 timestamps with return %, max drawdown %, and volatility ($0.005 Base USDC).",
       },
+      {
+        path: "/api/block-by-timestamp",
+        method: "GET",
+        priceUsd: "0.005",
+        amountAtomic: PRICING.blockByTimestampAtomic,
+        description:
+          "Closest EVM block height to a Unix timestamp or ISO date across Base, Ethereum, Arbitrum, Optimism, Polygon, BSC, and Avalanche via DefiLlama ($0.005 Base USDC).",
+      },
     ],
-    freeEndpoints: ["/api/health", "/api/yields", "/api/sample/batch-prices", "/api/kit-manifest", "/mcp"],
+    freeEndpoints: [
+      "/api/health",
+      "/api/yields",
+      "/api/sample/batch-prices",
+      "/api/sample/block-by-timestamp",
+      "/api/kit-manifest",
+      "/mcp",
+    ],
   };
 }
 
@@ -43,7 +62,7 @@ export function buildOpenApiSpec(baseUrl) {
       description:
         "Live multi-chain DeFi & Stablecoin Net-APY Oracle, Gas-Breakeven Calculator, and Treasury Risk Screener across Base, Arbitrum, Optimism, Polygon, Ethereum, and Solana.",
       "x-guidance":
-        "Use FREE GET /api/yields and GET /api/sample/batch-prices for live previews. Use PAID GET /api/yield-oracle ($0.01 Base USDC) for treasury allocation plans and PAID GET /api/batch-prices ($0.005 Base USDC) for DefiLlama batch historical token prices & volatility analytics.",
+        "Use FREE GET /api/yields, GET /api/sample/batch-prices, and GET /api/sample/block-by-timestamp for live previews. Use PAID GET /api/yield-oracle ($0.01 Base USDC), PAID GET /api/batch-prices ($0.005 Base USDC), and PAID GET /api/block-by-timestamp ($0.005 Base USDC) for full multi-chain data.",
       contact: {
         name: "GeWenbo (gewenbo.eth)",
         url: "https://psyverse.fun/payment",
@@ -101,6 +120,37 @@ export function buildOpenApiSpec(baseUrl) {
           },
         },
       },
+      "/api/sample/block-by-timestamp": {
+        get: {
+          operationId: "sampleBlockByTimestampFree",
+          summary: "Free sample lookup of closest block height for a Unix timestamp on Base/Ethereum/Arbitrum/Optimism/Polygon/BSC/Avax",
+          security: [],
+          parameters: [
+            { name: "chain", in: "query", required: false, schema: { type: "string" } },
+            { name: "timestamp", in: "query", required: false, schema: { type: "string" } },
+          ],
+          responses: { 200: { description: "Closest block number and drift seconds" } },
+        },
+      },
+      "/api/block-by-timestamp": {
+        get: {
+          operationId: "blockByTimestampPaid",
+          summary: "Closest block number to a Unix timestamp or ISO date (up to 6 timestamps per call) via DefiLlama ($0.005 Base USDC via x402)",
+          "x-payment-info": {
+            protocols: [{ x402: { network: "eip155:8453", asset: "USDC" } }],
+            price: { mode: "fixed", amount: "0.005", currency: "USD" },
+          },
+          parameters: [
+            { name: "chain", in: "query", required: false, schema: { type: "string" } },
+            { name: "timestamp", in: "query", required: false, schema: { type: "string" } },
+            { name: "timestamps", in: "query", required: false, schema: { type: "string" } },
+          ],
+          responses: {
+            200: { description: "Closest block height(s), block timestamp, drift, and explorer links" },
+            402: { description: "x402 Payment Required" },
+          },
+        },
+      },
       "/api/yield-oracle": {
         get: {
           operationId: "yieldOraclePaid",
@@ -146,9 +196,11 @@ export function buildMcpDiscovery(baseUrl) {
     tools: [
       "scan_live_yields_free",
       "sample_batch_prices_free",
+      "sample_block_by_timestamp_free",
       "inspect_treasury_kit",
       "yield_oracle_paid",
       "batch_historical_prices_paid",
+      "block_by_timestamp_paid",
     ],
   };
 }
@@ -165,6 +217,7 @@ export function buildLlmsTxt(baseUrl) {
     `- Live APY Badge (SVG): ${baseUrl}/badge.svg?chain=Base&asset=USDC`,
     `- Live Yield API: ${baseUrl}/api/yields?chain=Base&asset=USDC&capital=5000&days=30`,
     `- Sample Batch Historical Prices API: ${baseUrl}/api/sample/batch-prices?coins=BTC,ETH,BASE:USDC`,
+    `- Sample Block by Timestamp API: ${baseUrl}/api/sample/block-by-timestamp?chain=base&timestamp=1733800000`,
     `- Remote MCP (Streamable HTTP): ${baseUrl}/mcp`,
     `- MCP Discovery: ${baseUrl}/.well-known/mcp.json`,
     `- OpenAPI Spec: ${baseUrl}/openapi.json`,
@@ -172,6 +225,7 @@ export function buildLlmsTxt(baseUrl) {
     "## Paid Endpoints (x402 Base USDC)",
     `- Multi-Chain Treasury Allocation Oracle ($0.01 USDC): ${baseUrl}/api/yield-oracle?chain=Base&asset=USDC&capital=10000&days=30`,
     `- Batch Historical Token Prices & Backtest Oracle ($0.005 USDC): ${baseUrl}/api/batch-prices?coins=BTC,ETH,BASE:USDC&searchWidth=6h`,
+    `- Block by Timestamp Oracle ($0.005 USDC): ${baseUrl}/api/block-by-timestamp?chain=base&timestamp=1733800000`,
     "",
     "## Autonomous Treasury & Yield Bot Kit ($29 USDC/USDT on 5 chains or PayPal)",
     `- Bundle Manifest: ${baseUrl}/api/kit-manifest`,

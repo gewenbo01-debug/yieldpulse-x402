@@ -4,7 +4,7 @@
 
 export const SERVICE_ID = "yieldpulse-x402";
 export const SERVICE_NAME = "YieldPulse x402";
-export const SERVICE_VERSION = "1.0.0";
+export const SERVICE_VERSION = "1.1.0";
 export const CANONICAL_URL = "https://yieldpulse.psyverse.fun";
 export const GITHUB_REPO_URL = "https://github.com/gewenbo01-debug/yieldpulse-x402";
 export const GLAMA_CONNECTOR_URL = "https://glama.ai/mcp/connectors/io.github.gewenbo01-debug/yieldpulse-x402";
@@ -18,6 +18,7 @@ export const PAYMENT_PORTAL = "https://psyverse.fun/payment";
 export const PAYPAL_URL = "https://paypal.me/gewenbo888/29";
 export const DEFILLAMA_POOLS_URL = "https://yields.llama.fi/pools";
 export const DEFILLAMA_BATCH_HISTORICAL_URL = "https://coins.llama.fi/batchHistorical";
+export const DEFILLAMA_BLOCK_URL = "https://coins.llama.fi/block";
 
 export const LICENSE_SIGNING_SECRET =
   process.env.YIELDPULSE_LICENSE_SECRET || "yieldpulse-x402-treasury-kit-secret-2026";
@@ -25,6 +26,7 @@ export const LICENSE_SIGNING_SECRET =
 export const PRICING = {
   yieldOracleAtomic: "10000", // $0.01 USDC on Base
   batchPricesAtomic: "5000", // $0.005 USDC on Base
+  blockByTimestampAtomic: "5000", // $0.005 USDC on Base
   kitUsd: 29,
   kitAtomic: 29_000_000,
 };

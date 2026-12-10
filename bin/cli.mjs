@@ -10,6 +10,7 @@
 import readline from "node:readline";
 import { runYieldAnalysis } from "../src/analyzer.js";
 import { runBatchHistoricalPrices } from "../src/batchPrices.js";
+import { runBlockByTimestamp } from "../src/blockOracle.js";
 import { CANONICAL_URL } from "../src/config.js";
 import { handleMcpRequest } from "../src/mcp.js";
 
@@ -72,10 +73,19 @@ async function main() {
     return;
   }
 
+  if (args.includes("--block")) {
+    const idx = args.indexOf("--block");
+    const chain = args[idx + 1] && !args[idx + 1].startsWith("--") ? args[idx + 1] : "base";
+    const timestamp = args[idx + 2] && !args[idx + 2].startsWith("--") ? args[idx + 2] : undefined;
+    const r = await runBlockByTimestamp({ chain, timestamp, sample: true });
+    console.log(JSON.stringify(r, null, 2));
+    return;
+  }
+
   const chain = getArg("--chain") || "Base";
   if (args.includes("--help") || args.length === 0) {
     console.log(
-      `YieldPulse x402 CLI\n  --stdio                             Run local stdio MCP server\n  --scan [chain] [asset] [usd] [days] Scan live gas-adjusted DeFi yields (default: Base USDC 5000 30)\n  --batch-prices [coins] [timestamps] Sample batch historical token prices (default: BTC,ETH,BASE:USDC)\n  --compare [asset] [usd] [days]      Run 6-chain Net-APY comparison matrix`
+      `YieldPulse x402 CLI\n  --stdio                             Run local stdio MCP server\n  --scan [chain] [asset] [usd] [days] Scan live gas-adjusted DeFi yields (default: Base USDC 5000 30)\n  --batch-prices [coins] [timestamps] Sample batch historical token prices (default: BTC,ETH,BASE:USDC)\n  --block [chain] [timestamp]         Closest block number for a Unix timestamp or ISO date\n  --compare [asset] [usd] [days]      Run 6-chain Net-APY comparison matrix`
     );
     return;
   }
