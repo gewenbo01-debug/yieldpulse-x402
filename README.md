@@ -1,5 +1,7 @@
 # YieldPulse x402
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-gewenbo01-debug-yieldpulse-x402-e2e7b7ed/badge.svg)](https://www.tensorblock.co/mcp/servers/github-gewenbo01-debug-yieldpulse-x402-e2e7b7ed)
+
 **Live Multi-Chain DeFi & Stablecoin Net-APY Oracle, Gas-Breakeven Calculator, and Autonomous Treasury Bot Kit.**
 
 Chasing 35% headline farm APYs or parking USDC on Ethereum mainnet silently loses 40%–90% of returns to $14.50+ L1 gas and token emission decay. YieldPulse x402 queries live DefiLlama pool telemetry across Base, Arbitrum, Optimism, Polygon, Ethereum, and Solana, computes exact gas-adjusted Net APY and break-even deposit thresholds, and flags reward-emission traps.
